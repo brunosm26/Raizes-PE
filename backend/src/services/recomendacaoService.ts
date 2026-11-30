@@ -2,7 +2,8 @@ import * as avaliacaoRepository from "../repositories/avaliacaoRepository";
 import * as pedidoRepository from "../repositories/pedidoRepository";
 import * as produtoRepository from "../repositories/produtoRepository";
 import { ehUuid, resolverId } from "../utils/ids";
-import { rankearRecomendacoes, type ProdutoRecomendado } from "./rankingRecomendacao";
+import type { ProdutoRecomendado } from "./rankingRecomendacao";
+import { rankearEmProducao } from "./rankingParalelo";
 
 // Busca os dados da recomendação nos repositories e entrega à regra de pontuação
 // (rankingRecomendacao.ts), que não depende do banco.
@@ -18,5 +19,5 @@ export async function calcularRecomendacoes(
     compradorId && ehUuid(compradorId) ? pedidoRepository.somarCompradosPorProduto(compradorId) : [],
   ]);
 
-  return rankearRecomendacoes({ produtos, avaliacoes, comprados }, limite);
+  return rankearEmProducao({ produtos, avaliacoes, comprados }, limite);
 }

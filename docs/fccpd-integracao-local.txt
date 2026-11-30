@@ -1,0 +1,9 @@
+{"route":"/api/saude","status":200,"ok":true}
+{"route":"/api/saude-bd","status":200,"ok":true,"produtos":7}
+{"route":"/api/recomendacoes?limite=4","modo":"sequencial","status":200,"total":4,"cache":"MISS"}
+{"worker":2,"candidatos":2}
+{"worker":3,"candidatos":2}
+{"worker":4,"candidatos":1}
+{"worker":1,"candidatos":2}
+{"route":"/api/recomendacoes?limite=4","modo":"paralelo","status":200,"total":4,"cache":"MISS"}
+HTTP: respostas sequencial e paralela iguais
