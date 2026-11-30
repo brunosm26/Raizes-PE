@@ -32,12 +32,14 @@ export function rankearRecomendacoes(
   entrada: EntradaRecomendacao,
   limite = 4
 ): ProdutoRecomendado[] {
+  const contexto = prepararRanking(entrada);
+  return rankearLote(entrada.produtos, contexto, limite);
+}
+
+export function prepararRanking(entrada: EntradaRecomendacao) {
   const { produtos } = entrada;
   const avaliacaoPorProduto = new Map(entrada.avaliacoes.map((r) => [r.produtoId, r]));
   const porId = new Map(produtos.map((p) => [p.id, p]));
-
-  // 1. Filtragem de indisponíveis (PI4-82)
-  const disponiveis = produtos.filter((p) => p.estoqueQtd > 0);
 
   // 2. Extração de preferências do histórico do comprador (PI4-83)
   const idsProdutosComprados = new Set<string>();
@@ -53,64 +55,72 @@ export function rankearRecomendacoes(
     }
   }
 
+  return { avaliacaoPorProduto, porId, idsProdutosComprados, contagemTecnicas, regioesCompradas };
+}
+
+export type ContextoRanking = ReturnType<typeof prepararRanking>;
+
+export type PreferenciasRanking = Pick<ContextoRanking, "idsProdutosComprados" | "contagemTecnicas" | "regioesCompradas">;
+
+export function pontuarProduto(
+  prod: Pick<ProdutoComArtesao, "id" | "tecnica" | "artesaoRegiao" | "dataCadastro">,
+  mediaAvaliacao: number, qtdAvaliacoes: number, contexto: PreferenciasRanking
+) {
+  const { idsProdutosComprados, contagemTecnicas, regioesCompradas } = contexto;
   const temHistorico = contagemTecnicas.size > 0;
+  let score = mediaAvaliacao * 10 + qtdAvaliacoes * 2;
+  let motivo = "Destaque do artesanato pernambucano";
+  let criterio: CriterioRecomendacao = "popularidade";
 
-  // 3. Pontuação de cada produto (Scoring Engine)
-  const recomendados: ProdutoRecomendado[] = disponiveis.map((prod) => {
-    const av = avaliacaoPorProduto.get(prod.id);
-    const mediaAvaliacao = av ? av.media : 4.0;
-    const qtdAvaliacoes = av ? av.qtd : 0;
+  // Recompensa itens recentes (novidade)
+  const dataCadastro = new Date(prod.dataCadastro).getTime();
+  const dataReferencia = new Date("2025-06-30").getTime();
+  const diferencaDias = Math.max(0, (dataReferencia - dataCadastro) / (1000 * 60 * 60 * 24));
+  if (diferencaDias < 30) {
+    score += 5;
+  }
 
-    let score = mediaAvaliacao * 10 + qtdAvaliacoes * 2;
-    let motivo = "Destaque do artesanato pernambucano";
-    let criterio: CriterioRecomendacao = "popularidade";
+  if (temHistorico) {
+    const afinidadeTecnica = contagemTecnicas.get(prod.tecnica) ?? 0;
+    const ehMesmaRegiao = regioesCompradas.has(prod.artesaoRegiao);
+    const jaComprou = idsProdutosComprados.has(prod.id);
 
-    // Recompensa itens recentes (novidade)
-    const dataCadastro = new Date(prod.dataCadastro).getTime();
-    const dataReferencia = new Date("2025-06-30").getTime();
-    const diferencaDias = Math.max(0, (dataReferencia - dataCadastro) / (1000 * 60 * 60 * 24));
-    if (diferencaDias < 30) {
-      score += 5;
+    if (afinidadeTecnica > 0) {
+      score += 40 + afinidadeTecnica * 10;
+      motivo = `Inspirado no seu apreço por ${prod.tecnica}`;
+      criterio = "historico_tecnica";
+    } else if (ehMesmaRegiao) {
+      score += 25;
+      motivo = `Tradição de ${prod.artesaoRegiao}, de onde você já comprou`;
+      criterio = "historico_regiao";
+    } else if (mediaAvaliacao >= 4.5 && qtdAvaliacoes > 0) {
+      score += 15;
+      motivo = `Alta recomendação da comunidade (${mediaAvaliacao.toFixed(1)} ★)`;
+      criterio = "popularidade";
     }
 
-    if (temHistorico) {
-      const afinidadeTecnica = contagemTecnicas.get(prod.tecnica) ?? 0;
-      const ehMesmaRegiao = regioesCompradas.has(prod.artesaoRegiao);
-      const jaComprou = idsProdutosComprados.has(prod.id);
-
-      if (afinidadeTecnica > 0) {
-        score += 40 + afinidadeTecnica * 10;
-        motivo = `Inspirado no seu apreço por ${prod.tecnica}`;
-        criterio = "historico_tecnica";
-      } else if (ehMesmaRegiao) {
-        score += 25;
-        motivo = `Tradição de ${prod.artesaoRegiao}, de onde você já comprou`;
-        criterio = "historico_regiao";
-      } else if (mediaAvaliacao >= 4.5 && qtdAvaliacoes > 0) {
-        score += 15;
-        motivo = `Alta recomendação da comunidade (${mediaAvaliacao.toFixed(1)} ★)`;
-        criterio = "popularidade";
-      }
-
-      // Desprioriza itens que o comprador já comprou para favorecer novas descobertas
-      if (jaComprou) {
-        score -= 50;
-      }
+    // Desprioriza itens que o comprador já comprou para favorecer novas descobertas
+    if (jaComprou) {
+      score -= 50;
+    }
+  } else {
+    // Cold Start (PI4-84): usuário anônimo ou sem compras
+    if (mediaAvaliacao >= 4.5 && qtdAvaliacoes > 0) {
+      score += 20;
+      motivo = `Mais bem avaliados (${mediaAvaliacao.toFixed(1)} ★)`;
+      criterio = "popularidade";
     } else {
-      // Cold Start (PI4-84): usuário anônimo ou sem compras
-      if (mediaAvaliacao >= 4.5 && qtdAvaliacoes > 0) {
-        score += 20;
-        motivo = `Mais bem avaliados (${mediaAvaliacao.toFixed(1)} ★)`;
-        criterio = "popularidade";
-      } else {
-        motivo = `Peça artesanal autêntica de ${prod.artesaoRegiao}`;
-        criterio = "novidade";
-      }
+      motivo = `Peça artesanal autêntica de ${prod.artesaoRegiao}`;
+      criterio = "novidade";
     }
+  }
 
-    return { ...prod, score, motivo, criterio };
-  });
+  return { score, motivo, criterio };
+}
 
-  // 4. Ordenação decrescente por score e limite
-  return recomendados.sort((a, b) => b.score - a.score).slice(0, limite);
+export function rankearLote(produtos: ProdutoComArtesao[], contexto: ContextoRanking, limite: number) {
+  return produtos.filter((p) => p.estoqueQtd > 0).map((p) => {
+    const av = contexto.avaliacaoPorProduto.get(p.id);
+    return { ...p, ...pontuarProduto(p, av?.media ?? 4, av?.qtd ?? 0, contexto) };
+  }).sort((a, b) => b.score - a.score).slice(0, limite);
 }

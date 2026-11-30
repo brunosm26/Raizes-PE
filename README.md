@@ -10,6 +10,8 @@ O projeto foi pensado para quem tem pouca familiaridade com compras online: tela
 
 Projeto Integrador do 4º período de Análise e Desenvolvimento de Sistemas, CESAR School. No Notion da disciplina, o projeto aparece como **Raízes PE (Projeto Origem)**; `origem` também é o nome do schema no PostgreSQL.
 
+**FCCPD U2:** [arquitetura distribuída, ranking paralelo e benchmark](#fccpd-u2).
+
 ## Demonstração em Vídeo (Screencast)
 
 > **[Assistir ao Screencast End-to-End](LINK_DO_VIDEO_AQUI)**
@@ -185,6 +187,70 @@ Os outros artesãos do catálogo só entram depois que o responsável pelo banco
 | [`docs/regressao-u2.md`](docs/regressao-u2.md) | Regressão da entrega final da U2: testes automatizados e checklist de todas as rotas |
 | [`docs/regressao-w14.md`](docs/regressao-w14.md) | Regressão pós-migração da W14 (histórico) |
 | [`docs/analise-code-smell-pedro.md`](docs/analise-code-smell-pedro.md) | Análise de code smell (Magic Numbers) e refatoração do ranking de recomendações |
+
+## FCCPD U2
+
+### 1. Arquitetura distribuída
+
+```mermaid
+flowchart LR
+    A["Navegador"] -->|"HTTPS"| B["Next.js · Vercel"]
+    B -->|"Proxy REST /api/*"| C["Express · Render"]
+    C -->|"SQL"| D["PostgreSQL · Neon"]
+    C -->|"Lotes em memória (opcional)"| E["Workers de ranking"]
+```
+
+- **Next.js:** entrega as telas e encaminha as chamadas da API via `API_URL`. A interface pode evoluir sem mudar o armazenamento.
+- **Express:** concentra as regras e a API HTTP. Busca os dados e calcula o ranking sem transferir a regra de negócio ao navegador.
+- **PostgreSQL:** mantém catálogo, avaliações e histórico de compra de forma persistente. Separar o banco permite gerenciar armazenamento independentemente da interface e da API.
+- **Workers:** ficam no mesmo processo Node, em threads distintas. São paralelismo local, não um novo microsserviço. BentoML experimental não faz parte desse fluxo.
+
+[Configuração do proxy](next.config.mjs) · [Documentação da publicação](docs/publicacao.md).
+
+**Evidência HTTP:** em 29/11/2026 às 22h06 (horário de Fortaleza), o Express no Render, o proxy na Vercel e a checagem do PostgreSQL pelo proxy retornaram HTTP 200 com `ok: true`. A consulta a `/api/produtos` pelo proxy retornou HTTP 200, 10 produtos e `X-Cache: MISS`. [Log da captura pública](docs/fccpd-http.txt).
+
+Para gerar o registro, no diretório `backend`, execute no PowerShell:
+
+```powershell
+node scripts/fccpd-evidencia-http.cjs 2>&1 | Tee-Object ../docs/fccpd-http.txt
+```
+
+Os endpoints de saúde devem retornar HTTP 200 com `ok: true`. O cabeçalho `X-Cache` mostra se a consulta ao catálogo foi atendida pelo cache.
+
+### 2. Paralelismo
+
+[Serviço de recomendações](backend/src/services/recomendacaoService.ts) → [pool](backend/src/services/rankingParalelo.ts) → [worker](backend/src/services/rankingWorker.ts). A [regra de pontuação](backend/src/services/rankingRecomendacao.ts) é compartilhada entre os modos. O `Promise.all` das consultas continua existindo e não é o trecho de paralelismo de CPU.
+
+O catálogo é dividido em lotes. Cada worker recebe só os campos necessários, pontua em sua própria thread e devolve o top K local. A thread principal combina os tops: um produto fora do top K do lote não pode entrar no top K global. A ordem original dos lotes preserva o desempate por ordem de entrada. Os testes comparam itens, ordem, pontuação e motivos em estoque, histórico, visitante e empates.
+
+Em produção, o sequencial é o padrão. Para demonstrar o caminho paralelo em uma instância de teste com Node compilado, inicie com `RANKING_PARALELO_MINIMO` (em PowerShell, `$env:RANKING_PARALELO_MINIMO = "1"`) e rode `npm start` depois do build. Consulte `/api/recomendacoes` sem cache prévio. O benchmark chama o mesmo pool diretamente; não precisa de banco, login ou credenciais. Falha no worker, catálogo abaixo do limiar ou pool ocupado mantém o caminho sequencial.
+
+Em uma execução local com PostgreSQL e a carga de demonstração (7 produtos), `GET /api/recomendacoes?limite=4` retornou HTTP 200 nos dois modos, com os mesmos quatro resultados. O log registra as respostas de quatro workers no modo paralelo. [Log da execução local](docs/fccpd-integracao-local.txt).
+
+### 3. Benchmark
+
+No diretório `backend`, após instalar as dependências do repositório:
+
+```powershell
+npm run build
+node scripts/fccpd-benchmark.cjs --somente-testes
+node scripts/fccpd-benchmark.cjs
+```
+
+Medição do ranking completo em memória: preparação, pontuação, ordenação e, no paralelo, comunicação e junção dos lotes. Não inclui consultas SQL, rede, cache HTTP ou inicialização do pool frio. Mesmo catálogo sintético nos dois modos, com campos do produto real, histórico fixo e limite 20. Três aquecimentos por modo, 11 amostras por modo e cenário, alternando a ordem; duas rodadas. Linux x64, AMD EPYC 9V45, 9 CPUs lógicas disponíveis, Node 24.22.3 e 4 workers. Mediana em milissegundos; ganho = mediana sequencial ÷ mediana paralela.
+
+| Produtos | Rodada 1 seq. / par. (ms) | Ganho | Rodada 2 seq. / par. (ms) | Ganho |
+|---:|---:|---:|---:|---:|
+| 100 | 0,039 / 0,185 | 0,21× | 0,053 / 0,146 | 0,36× |
+| 10.000 | 4,059 / 2,840 | 1,43× | 4,266 / 3,256 | 1,31× |
+| 100.000 | 64,066 / 62,837 | 1,02× | 64,352 / 45,028 | 1,43× |
+| 300.000 | 229,026 / 171,793 | 1,33× | 251,433 / 167,072 | 1,50× |
+
+[Amostras da rodada 1](docs/fccpd-benchmark-a.txt) · [Amostras da rodada 2](docs/fccpd-benchmark-b.txt).
+
+Com 100 itens, preparar e enviar os lotes custa mais do que pontuar direto. Com 10 mil e 300 mil, o trabalho dividido compensou em ambas as rodadas. Com 100 mil, o ganho variou: 1,02× na primeira é praticamente empate, não evidência de melhoria estável. O paralelismo também reduz os dados enviados e ordena tops parciais, portanto o ganho é da implementação completa, não uma medida do efeito isolado do número de threads. Não se conclui que o site publicado ficou mais rápido nem que o catálogo atual tenha esses tamanhos. Por isso não habilitamos um limiar de produção por padrão.
+
+**Roteiro oral:** mostrar o diagrama e a captura HTTP; abrir o serviço, o pool e o worker; rodar o teste de equivalência; explicar a tabela e por que o catálogo pequeno segue no sequencial.
 
 ## Autoria
 
