@@ -4,11 +4,13 @@
 
 Este é o módulo de recomendação especificado na AV1, em forma de mockup executável (Trilha A, serviço em BentoML). Ele mostra o caminho feliz: alguém instala, sobe o serviço e vê a entrada virar saída conforme o contrato da AV1. Como artefato de experimentação offline, trabalha só com dados sintéticos (RNF-02) e sobe como serviço próprio (RNF-05), fora do caminho das telas: o que a vitrine mostra vem do motor do backend, descrito na nota acima.
 
-A aplicação usa o motor do backend em TypeScript ([`backend/src/services/recomendacaoService.ts`](../backend/src/services/recomendacaoService.ts), com cópia em [`lib/motorRecomendacao.ts`](../lib/motorRecomendacao.ts) no fallback do Next; regras em [`docs/BASELINE_IA.md`](../docs/BASELINE_IA.md)), que recomenda por histórico do comprador e responde em `GET /api/recomendacoes` pela API (porta 4000, ou 3000 pelo proxy do Next). Este serviço é o módulo da AV1, que recomenda a partir de um produto de referência ou de um filtro de técnica e região, e responde no mesmo caminho, mas na porta 3001.
+A aplicação usa o motor do backend em TypeScript ([`backend/src/services/recomendacaoService.ts`](../backend/src/services/recomendacaoService.ts), com a regra em [`rankingRecomendacao.ts`](../backend/src/services/rankingRecomendacao.ts); no fallback do Next, sem `API_URL`, a mesma regra roda pela cópia em [`lib/motorRecomendacao.ts`](../lib/motorRecomendacao.ts) e [`lib/rankingRecomendacao.ts`](../lib/rankingRecomendacao.ts); regras atuais em [`docs/MODULO_IA.md`](../docs/MODULO_IA.md), seção 4, e formulação original da U1 em [`docs/BASELINE_IA.md`](../docs/BASELINE_IA.md)), que recomenda por histórico do comprador e responde em `GET /api/recomendacoes` pela API (porta 4000, ou 3000 pelo proxy do Next). Este serviço é o módulo da AV1, que recomenda a partir de um produto de referência ou de um filtro de técnica e região, e responde no mesmo caminho, mas na porta 3001.
 
 ## Instalação
 
 Use Python 3.10 ou superior (recomendado 3.13), `pip` e `curl`. Execute na raiz do repositório.
+
+> Com o `.venv` na raiz, o `npm run lint` da raiz também varre os arquivos JavaScript do BentoML dentro dele e falha, porque o `eslint.config.mjs` não ignora essa pasta. Enquanto isso não muda, rode o lint da raiz com `npx eslint . --ignore-pattern ".venv/**"` ou crie o ambiente fora do repositório.
 
 ```bash
 python -m venv .venv
@@ -126,9 +128,10 @@ O BentoML também expõe a mesma recomendação como `POST /recomendar`, com os 
 | RF-05 | Cold start: quando técnica e região não preenchem a lista, completa com os mais populares da base | `GET /api/recomendacoes` (`estrategia_aplicada: cold_start`) | 3 |
 | RF-06 | Diversificação: 30% da lista (arredondado para cima) vai para os produtos menos populares | `GET /api/recomendacoes` (`criterio: diversificacao`) | 1, 2 e 3 |
 | RF-07 | Calcula e registra as métricas do baseline | `python ia/avaliar_baseline.py` | 6 |
+| (AV2) | Registra e resume as consultas ao catálogo | `ia/logs/acessos.jsonl` e `python ia/resumir_acessos.py` | 7 |
 | RF-08 | Peças relacionadas no perfil do artesão: o mesmo endpoint, com o `produto_id` de uma peça do artesão (não há rota dedicada) | `GET /api/recomendacoes` | 1 |
 
-Outros requisitos da AV1 que o mockup atende: RNF-01 (a resposta sai em poucos milissegundos, e o tempo de cada chamada vai para o log), RNF-02 (catálogo sintético), RNF-03 (código versionado neste repositório, com estas instruções), RNF-04 (campo `criterio` em cada item) e RNF-06 (uma técnica ou região nova entra como linha nova em `ia/dados/catalogo_sintetico.json`, sem mexer no código). Regra adicional, que a AV1 não numera: só produtos com estoque são recomendados (o `p10` está sem estoque de propósito).
+Outros requisitos da AV1 que o mockup atende: RNF-01 (a resposta sai em poucos milissegundos, e o tempo de cada chamada bem-sucedida ao `GET` vai para o log do console do BentoML, na linha `recomendacoes ok: ... tempo_ms=...`; o `ia/logs/acessos.jsonl` não guarda o tempo), RNF-02 (catálogo sintético), RNF-03 (código versionado neste repositório, com estas instruções), RNF-04 (campo `criterio` em cada item) e RNF-06 (uma técnica ou região nova entra como linha nova em `ia/dados/catalogo_sintetico.json`, sem mexer no código). Regra adicional, que a AV1 não numera: só produtos com estoque são recomendados (o `p10` está sem estoque de propósito).
 
 ## Testes para copiar e colar
 
@@ -292,7 +295,7 @@ Este não precisa do serviço no ar. Rode na raiz do repositório, com o ambient
 python ia/avaliar_baseline.py
 ```
 
-Resultado esperado: o script simula uma recomendação para cada um dos 12 produtos, imprime as três métricas do `design.md` da AV1 e grava o mesmo conteúdo em `ia/resultados/metricas_baseline.json`.
+Resultado esperado: o script simula uma recomendação para cada um dos 12 produtos, imprime as três métricas do `design.md` da AV1 (taxa de *cold start*, cobertura do catálogo e diversificação efetiva, mais as duas contagens) e grava o mesmo conteúdo em `ia/resultados/metricas_baseline.json`. O `design.md` foi entregue na AV1 e não está versionado neste repositório. O script não calcula Precision@K nem Hit Rate (veja [`docs/MODULO_IA.md`](../docs/MODULO_IA.md), seção 6).
 
 ```text
 Métricas do baseline (lote simulado sobre o catálogo sintético)
@@ -303,6 +306,18 @@ Métricas do baseline (lote simulado sobre o catálogo sintético)
   diversificação efetiva       40.0%
 Registrado em resultados/metricas_baseline.json
 ```
+
+Saída reconferida na revisão da PI4-165 (30/11/2026): os mesmos números, e o JSON gerado ficou idêntico ao versionado. No Windows, a última linha mostra `resultados\metricas_baseline.json`, e o console pode trocar os acentos; defina `PYTHONUTF8=1` antes do comando para ver o texto certo.
+
+### Teste 7: log de acessos (teste de unidade)
+
+Não precisa do serviço no ar. Na raiz, com o ambiente virtual:
+
+```bash
+python -m unittest discover -s ia
+```
+
+Resultado esperado: `Ran 1 test` e `OK`. O teste (`ia/test_acessos.py`) faz as três chamadas da seção "Gerar o log com três chamadas" direto no motor, num log temporário, e confere as quatro linhas e o resumo descritos em "O que o log da demonstração mostra".
 
 ## Catálogo sintético e regras do baseline
 
@@ -315,7 +330,7 @@ Regras do motor (`ia/motor_recomendacao.py`):
 3. Se o pool não preenche as vagas de popularidade, o restante vem dos produtos mais populares da base inteira (cold start).
 4. A diversificação reserva 30% da lista, arredondado para cima (limite 3 usa 1 vaga, limite 5 usa 2), para os produtos menos populares que ainda não entraram na lista.
 
-Limites do mockup: o serviço é somente leitura, lê o JSON na subida e não usa banco de dados nem autenticação. Filtragem colaborativa, classificação de produtos e análise de sentimento ficam para a Unidade 2.
+Limites do mockup: o serviço é somente leitura, lê o JSON na subida e não usa banco de dados nem autenticação. Filtragem colaborativa, classificação de produtos e análise de sentimento estavam previstas para a Unidade 2 e não foram implementadas (limitações em [`docs/MODULO_IA.md`](../docs/MODULO_IA.md), seção 10).
 
 ## Estrutura da pasta `ia/`
 
@@ -325,8 +340,13 @@ ia/
 ├── servico.py                    # Serviço BentoML (GET /api/recomendacoes e POST /recomendar)
 ├── motor_recomendacao.py         # Lógica do baseline, sem HTTP
 ├── avaliar_baseline.py           # Métricas do baseline (RF-07)
+├── log_acessos.py                # Grava uma linha JSON por consulta ao catálogo
+├── resumir_acessos.py            # Resume o log (chamadas, erros, frequência por produto)
+├── test_acessos.py               # Teste de unidade do log e do resumo (Teste 7)
 ├── dados/
 │   └── catalogo_sintetico.json   # Catálogo sintético (12 produtos)
+├── logs/
+│   └── acessos.jsonl             # Gerado pelo serviço; fora do Git (.gitignore)
 ├── resultados/
 │   └── metricas_baseline.json    # Saída do avaliar_baseline.py
 └── requirements.txt              # Dependências Python
