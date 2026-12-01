@@ -250,7 +250,7 @@ Motor de recomendação integrado ao backend e ao PostgreSQL/Neon ([`MODULO_IA.m
       "estoqueQtd": 6,
       "artesaoNome": "Ateliê Barro Vivo",
       "motivo": "Inspirado no seu apreço por Cerâmica",
-      "score": 105,
+      "score": 97,
       "criterio": "historico_tecnica"
     }
   ]
