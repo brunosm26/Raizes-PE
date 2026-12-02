@@ -140,3 +140,5 @@ A substituição de Magic Numbers por constantes nomeadas foi considerada tecnic
 A alteração foi limitada ao código de pontuação, mantendo as regras originais. A aprovação dos seis testes automatizados existentes fornece evidências favoráveis à preservação do comportamento esperado nos cenários cobertos.
 
 Dessa forma, a intervenção atende ao objetivo de identificar um problema potencial de projeto, avaliar alternativas e aplicar uma refatoração fundamentada, evitando mudanças desnecessárias no funcionamento do sistema.
+
+> **Nota (PI4-165, 30/11/2026):** a branch foi integrada à `main` pelo PR #42. A refatoração ficou só em `lib/rankingRecomendacao.ts`, a cópia usada no fallback do Next sem `API_URL`. A regra que roda em produção, `backend/src/services/rankingRecomendacao.ts`, tem o mesmo comportamento, mas ainda usa os números literais. Detalhes em [`MODULO_IA.md`](MODULO_IA.md), seções 2 e 10.

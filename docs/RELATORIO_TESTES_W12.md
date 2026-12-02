@@ -12,6 +12,8 @@
 - **Data da Execução:** 22/10/2026
 - **Branch de Execução:** `feat/PI4-31-testes-executados-req`
 
+> **Nota (PI4-165, 30/11/2026):** registro histórico da execução de 22/10/2026. O `lib/recomendacao.ts` e a função `obterRecomendacoes` citados abaixo não existem mais: a regra de recomendação está em `backend/src/services/rankingRecomendacao.ts` (produção) e na cópia `lib/rankingRecomendacao.ts`, e os testes de `tests/recomendacao.test.mjs` usam a carga `db/05` com UUIDs, não o `u7`. Os casos de teste atuais, com saída obtida, estão em [`MODULO_IA.md`](MODULO_IA.md), seção 8.
+
 ---
 
 ## 1. Sumário Executivo da Execução
